@@ -1,0 +1,17 @@
+data/*
+!data/README.md
+results/
+*.parquet
+*.npz
+*.npy
+*.csv
+*.xlsx
+*.pkl
+*.joblib
+*.pdf
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.pytest_cache/
+.ruff_cache/
