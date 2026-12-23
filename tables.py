@@ -79,7 +79,6 @@ def native():
         "flow_n", ["Analysis", "Direct", "Full", "Direct only", "Full only", "Both", "Paired"], rows
     )
     pairs = []
-    sample = []
     for k, label, d in zip(KEY, ["Motor MAE", "Cognitive Brier score"], [3, 4]):
         common = P[k]["common"]
         pairs.append(
@@ -89,13 +88,6 @@ def native():
                 f"{common['direct']['loss']:.{d}f}",
                 f"{common['workflow']['loss']:.{d}f}",
                 ci(common["workflow"], 1, d),
-            ]
-        )
-        sample.append(
-            [
-                label,
-                f"{P[k]['nominal']['direct']['loss']:.{d}f}",
-                f"{P[k]['reviewed']['workflow']['loss']:.{d}f}",
             ]
         )
     for h in (24, 27):
@@ -110,10 +102,6 @@ def native():
                 ci(c["diff" + str(h)], 100, 2),
             ]
         )
-        sample.append(
-            [label]
-            + [f"{100 * t['native'][s]['risk' + str(h)]:.2f}" for s in ["nominal", "verified"]]
-        )
     label = "Autonomic slope (points/year)"
     c = a["common"]
     pairs.append(
@@ -125,13 +113,11 @@ def native():
             ci(c["diff"], 1, 4),
         ]
     )
-    sample.append([label] + [f"{a['native'][s]['slope']:.4f}" for s in ["simple", "reviewed"]])
     tab(
         "paired_workflow",
         ["Measure", "People", "Direct", "Full", "Difference [95\\% interval]"],
         pairs,
     )
-    tab("own_sample", ["Measure", "Direct", "Full"], sample)
 
 
 def bridge():
@@ -214,7 +200,7 @@ def others():
             rows.append(
                 [
                     ("Paired" if section == "common" else "Own") if i == 0 else "",
-                    ["Scheduled", "Visit month", "Full workflow", "Withhold conflicts"][i],
+                    ["Scheduled", "Visit month", "Full workflow", "Dose exclusion"][i],
                     n(d["n"]),
                     n(d["events"]),
                     n(d["at_risk24"]),
@@ -278,7 +264,9 @@ def others():
                 [
                     label if not i else "",
                     ["Direct", "Full", "Paired direct", "Paired full"][i],
+                    n(c["internal"]["n"]),
                     n(c["n"]),
+                    f"{c['internal'][mode]['loss']:.4f}",
                     f"{c['target_mean']:.4f}",
                     f"{d['prediction_mean']:.4f}",
                     f"{d['loss']:.4f}",
@@ -288,9 +276,9 @@ def others():
         rows.append(None)
     tab(
         "task_detail",
-        ["Task", "Analysis", "People", "Observed", "Predicted", "Loss", "AUC"],
+        ["Task", "Analysis", "Train", "Test", "CV loss", "Obs.", "Pred.", "Loss", "AUC"],
         rows[:-1],
-        "llrrrrr",
+        "llrrrrrrr",
     )
 
 

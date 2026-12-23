@@ -13,77 +13,95 @@ def get(name):
     return json.loads((OUT / name).read_text(encoding="utf8"))
 
 
+def alternate_fit(train, test, y, policy, motor):
+    """Fit with pandas transformations, an SVD ridge solution or a Newton logit."""
+    x = pd.concat([train, test], ignore_index=True).copy()
+    n = len(train)
+    fill = train.median()
+    if policy == "workflow":
+        for c in ["handed", "SEX", "PDTRTMNT"]:
+            fill[c] = train[c].mode().iat[0]
+    x = x.fillna(fill)
+    if policy == "workflow":
+        hand = x.pop("handed")
+        x["left"] = hand.eq(2).astype(float)
+        x["mixed"] = hand.eq(3).astype(float)
+        assert x.shape[1] == 14
+    z = ((x - x.iloc[:n].mean()) / x.iloc[:n].std(ddof=0).replace(0, 1)).to_numpy(float)
+    if motor:
+        u, s, vt = np.linalg.svd(z[:n], full_matrices=False)
+        coef = vt.T @ ((s / (s * s + 10)) * (u.T @ (y - y.mean())))
+        return np.clip(y.mean() + z[n:] @ coef, 0, 52)
+    z = np.column_stack([np.ones(len(z)), z])
+    a = z[:n]
+    penalty = np.diag([0] + [10] * (z.shape[1] - 1))
+    beta = np.zeros(z.shape[1])
+    for _ in range(60):
+        prob = 1 / (1 + np.exp(-a @ beta))
+        step = np.linalg.solve(
+            (a.T * (prob * (1 - prob))) @ a + penalty, a.T @ (prob - y) + penalty @ beta
+        )
+        beta -= step
+        if np.max(abs(step)) < 1e-11:
+            break
+    return 1 / (1 + np.exp(-z[n:] @ beta))
+
+
 def verify_prediction():
-    bl = pd.read_parquet(WORK / "bl.parquet").sort_values("PATNO").reset_index(drop=True)
-    np.testing.assert_array_equal(bl.PATNO, panel().query("COHORT==1 and plan==0").PATNO)
+    b = pd.read_parquet(WORK / "bl.parquet").sort_values("PATNO").reset_index(drop=True)
+    np.testing.assert_array_equal(b.PATNO, panel().query("COHORT==1 and plan==0").PATNO)
+    assignment = pd.read_parquet(WORK / "assignment.parquet")
+    np.testing.assert_array_equal(b.PATNO, assignment.PATNO)
+    order = np.random.RandomState(42100).permutation(len(b))
+    held = order[: int(np.ceil(0.3 * len(b)))]
+    dev = np.sort(order[len(held) :])
+    part = np.full(len(b), -1, dtype=int)
+    for j, g in enumerate(np.array_split(np.random.RandomState(42101).permutation(dev), 5)):
+        part[g] = j
+    np.testing.assert_array_equal(part, assignment.partition)
     results = get("prediction.json")
     stats = {}
-    for name in results:
+    for name, tasks in results.items():
         motor = name == "motor"
         labels = pd.read_parquet(WORK / (name + ".parquet")).set_index("PATNO")
         ids = labels.index[labels.common]
-        common = bl[bl.PATNO.isin(ids)]
-        p = np.load(WORK / (name + "_common.npz"), allow_pickle=False)
-        np.testing.assert_array_equal(p["pid"], common.PATNO)
-        for yy in ["old_y", "new_y"]:
-            np.testing.assert_array_equal(p["y"], labels.loc[p["pid"], yy])
         assert labels.loc[ids, "new_gap"].between(21, 27).all()
         np.testing.assert_array_equal(labels.loc[ids, "old_visit"], labels.loc[ids, "new_visit"])
+        np.testing.assert_array_equal(labels.loc[ids, "old_y"], labels.loc[ids, "new_y"])
         err = []
-        nfold = 0
-        for i in range(10):
-            for k, (_, idx) in enumerate(KFold(5, shuffle=True, random_state=42100 + i).split(bl)):
-                test = common.index.isin(idx)
-                np.testing.assert_array_equal(p["fold"][i] == k, test)
-                nfold += 1
-                for policy, prefix in [("direct", "old_"), ("workflow", "new_")]:
-                    cols = common[[prefix + c for c in BASE]].copy()
-                    cols.columns = BASE
-                    miss = cols.isna().astype(float)
-                    median = cols[~test].median()
-                    if policy == "workflow":
-                        for c in ["handed", "SEX", "PDTRTMNT"]:
-                            median[c] = cols.loc[~test, c].mode().iloc[0]
-                    cols = cols.fillna(median)
-                    if policy == "workflow":
-                        hand = cols.pop("handed")
-                        cols["left"] = hand.eq(2).astype(float)
-                        cols["mixed"] = hand.eq(3).astype(float)
-                        cols = pd.concat([cols, miss.add_prefix("missing_")], axis=1)
-                    means = cols[~test].mean()
-                    std = cols[~test].std(ddof=0).replace(0, 1)
-                    x = ((cols - means) / std).to_numpy(float)
-                    train = x[~test]
-                    y = p["y"][~test]
-                    if motor:
-                        u, s, vt = np.linalg.svd(train, full_matrices=False)
-                        coef = vt.T @ ((s / (s * s + 10)) * (u.T @ (y - y.mean())))
-                        pred = np.clip(y.mean() + x[test] @ coef, 0, 52)
-                    else:
-                        # Newton iterations, unpenalized intercept, penalty inverse C=10.
-                        x = np.column_stack([np.ones(len(x)), x])
-                        train = x[~test]
-                        penalty = np.diag([0] + [10] * (x.shape[1] - 1))
-                        beta = np.zeros(x.shape[1])
-                        for _ in range(60):
-                            prob = 1 / (1 + np.exp(-train @ beta))
-                            step = np.linalg.solve(
-                                (train.T * (prob * (1 - prob))) @ train + penalty,
-                                train.T @ (prob - y) + penalty @ beta,
-                            )
-                            beta -= step
-                            if np.max(abs(step)) < 1e-11:
-                                break
-                        pred = 1 / (1 + np.exp(-x[test] @ beta))
-                    err.append(np.max(abs(pred - p[policy][i, test])))
+        for key, field, meth in [
+            ("common", "new_y", ["direct", "bmi", "sources", "workflow"]),
+            ("nominal", "old_y", ["direct"]),
+            ("reviewed", "new_y", ["workflow"]),
+        ]:
+            eligible = ids if key == "common" else labels[field].dropna().index
+            subset = b.PATNO.isin(eligible).to_numpy()
+            assert b.eligible[subset].all()
+            y = b.PATNO.map(labels[field]).to_numpy()
+            for suffix in ["_internal", ""]:
+                data = np.load(WORK / (name + "_" + key + suffix + ".npz"), allow_pickle=False)
+                rows = subset & ((part >= 0) if suffix else (part < 0))
+                np.testing.assert_array_equal(data["pid"], b.PATNO[rows])
+                np.testing.assert_array_equal(data["y"], y[rows])
+                info = tasks[key]["internal"] if suffix else tasks[key]
+                if suffix:
+                    np.testing.assert_array_equal(data["fold"], part[rows])
+                for policy in meth:
+                    start = "old_" if policy in ["direct", "bmi"] else "new_"
+                    x = b[[start + c for c in BASE]].copy()
+                    x.columns = BASE
+                    if policy == "bmi":
+                        x["BMI"] = b.bmi_checked
+                    saved = data[policy].ravel()
+                    loss = abs(saved - y[rows]) if motor else (saved - y[rows]) ** 2
+                    np.testing.assert_allclose(loss.mean(), info[policy]["loss"], rtol=1e-12)
+                    for k in range(5) if suffix else [-1]:
+                        train = subset & (part >= 0) & (part != k)
+                        test = subset & (part == k)
+                        output = alternate_fit(x.loc[train], x.loc[test], y[train], policy, motor)
+                        err.append(abs(output - saved[part[rows] == k]).max())
         assert max(err) < (1e-7 if motor else 1e-5), max(err)
-        for sub in ("nominal", "reviewed", "common"):
-            a = np.load(WORK / (name + "_" + sub + ".npz"), allow_pickle=False)
-            assert len(set(a["pid"])) == len(a["y"])
-            for m in set(a.files) - {"fold", "pid", "y"}:
-                loss = np.abs(a[m] - a["y"]) if motor else np.square(a[m] - a["y"])
-                np.testing.assert_allclose(loss.mean(), results[name][sub][m]["loss"], rtol=1e-11)
-        stats[name] = {"folds": nfold, "two_pipelines_max_diff": max(err)}
+        stats[name] = {"fits": len(err), "maximum_absolute_difference": max(err)}
     return stats
 
 
@@ -159,6 +177,17 @@ def verify_inputs():
         if n == "cognition":
             src = src.loc[src.cogstate.eq(1) & src.target.isin([1, 2, 3])]
         src = src.dropna(subset=["target"])
+        source_clock = pd.read_parquet(WORK / "clock.parquet")
+        assert source_clock.eligible.eq(
+            ~(source_clock.cm.lt(source_clock.enrolled) | source_clock.cm.lt(source_clock.start))
+        ).all()
+        src = src[src.PATNO.isin(source_clock.loc[source_clock.eligible, "PATNO"])]
+        if n == "cognition":
+            c = form("cog")
+            c = c[(c.EVENT_ID == "BL") & (c.PAG_NAME == "COGCATG") & c.COGSTATE.eq(1)]
+            src = src[
+                src.PATNO.map(c.set_index("PATNO").fm).le(src.PATNO.map(bl.set_index("PATNO").cm))
+            ]
         assert set(src.PATNO) == set(p.loc[p.old_y.notna(), "PATNO"])
         if n == "cognition":
             expected = src.set_index("PATNO").target.isin([2, 3]).astype(float)
@@ -185,7 +214,18 @@ def verify_inputs():
             np.testing.assert_array_equal(
                 candidate.COGSTATE.isin([2, 3]).astype(float), candidate.new_y
             )
-    return True
+    a = pd.read_parquet(WORK / "audit.parquet")
+    v = a[a.reason.ne("unresolved_origin")]
+    assert not (v.selected.notna() & v.release.isna()).any()
+    assert not (v.direct.notna() & v.late).any()
+    dated = v[v.fm.notna() & v.selected.notna()]
+    assert (dated.cm - dated.fm).between(0, np.where(dated.screen, 6, 3)).all()
+    assert (dated.loc[dated.screen, "field"] == "moca").all()
+    assert (
+        v.selected.isna().sum()
+        == v.release.isna().sum() + (v.release.notna() & v.selected.isna()).sum()
+    )
+    return {"eligible_cells": len(v), "unavailable": v.selected.isna().sum()}
 
 
 if __name__ == "__main__":

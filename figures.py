@@ -63,24 +63,24 @@ def clean(ax, axis="y"):
 
 def source():
     d = read("input.json")["baseline_source"]
-    order = ["PDTRTMNT", "BMI", "gds", "stai_state", "updrs2_score", "ess", "moca"]
+    order = ["BMI", "updrs2_score", "moca", "stai_state", "PDTRTMNT", "gds", "ess"]
     labels = [
-        "Treatment",
         "Body mass index",
-        "Depression",
-        "State anxiety",
         "Daily motor function",
-        "Sleepiness",
         "Cognitive screen",
+        "State anxiety",
+        "Treatment",
+        "Depression",
+        "Sleepiness",
     ]
     fig, ax = plt.subplots(figsize=(6.28, 3.55))
     fig.subplots_adjust(left=0.257, right=0.944, bottom=0.195, top=0.835)
     left = np.zeros(len(order))
     y = np.arange(len(order))
     for name, color in [
-        ("Later month", orange),
-        ("Earlier than allowed", blue),
-        ("Other source issue", teal),
+        ("After baseline", orange),
+        ("Too early", blue),
+        ("Quality or source", teal),
     ]:
         heights = []
         for col in order:
@@ -92,22 +92,22 @@ def source():
             )
             heights.append(
                 v.get("late", 0)
-                if name.startswith("Later")
+                if name.startswith("After")
                 else v.get("early", 0)
-                if name.startswith("Earlier")
+                if name.startswith("Too")
                 else other
             )
         ax.barh(y, heights, height=0.57, left=left, color=color, label=name)
         left += heights
     for i, x in enumerate(left):
-        ax.text(x + 2, i, str(int(x)), va="center", fontsize=9, fontweight="bold")
+        ax.text(x + 0.24, i, str(int(x)), va="center", fontsize=9, fontweight="bold")
     ax.set_yticks(y, labels)
-    ax.set_xlim(0, 140)
-    ax.set_xticks(np.arange(0, 141, 20))
+    ax.set_xlim(0, 16)
+    ax.set_xticks(np.arange(0, 17, 2))
     ax.invert_yaxis()
     ax.tick_params(axis="y", length=0, pad=6)
     clean(ax, "x")
-    ax.set_xlabel("Participants with an available value withheld after source review", labelpad=7)
+    ax.set_xlabel("Participants with a released value withheld", labelpad=7)
     fig.legend(
         *ax.get_legend_handles_labels(),
         ncol=3,
@@ -127,11 +127,11 @@ def shifts():
     fig.subplots_adjust(left=0.101, right=0.972, bottom=0.30, top=0.838, wspace=0.21)
     for i, (kind, limit, ticks, label, title) in enumerate(
         [
-            ("motor", 3, [0, 1, 2, 3], "Absolute change (points)", "A   Motor score"),
+            ("motor", 0.4, [0, 0.1, 0.2, 0.3, 0.4], "Absolute change (points)", "A   Motor score"),
             (
                 "cognition",
-                12,
-                [0, 3, 6, 9, 12],
+                6,
+                [0, 1, 2, 3, 4, 5, 6],
                 "Absolute change (percentage points)",
                 "B   Cognitive risk",
             ),
@@ -142,7 +142,6 @@ def shifts():
         for nm, desc, col, line in [
             ("workflow", "Full workflow", teal, "-"),
             ("sources", "Source and timing checks", blue, "--"),
-            ("bmi", "BMI check only", orange, ":"),
         ]:
             vals = np.sort(np.abs(p[nm] - p["direct"]).ravel() * (100 if i else 1))
             ax.step(
@@ -158,6 +157,8 @@ def shifts():
         ax.set_xlim(0, limit)
         ax.set_ylim(0, 101)
         ax.set_xticks(ticks)
+        if kind == "motor":
+            ax.set_xticklabels(["0", "0.1", "0.2", "0.3", "0.4"])
         ax.set_yticks([0, 25, 50, 75, 100])
         ax.set_xlabel(label, labelpad=5, fontsize=9.1)
         if i == 0:
@@ -167,7 +168,7 @@ def shifts():
         clean(ax)
     fig.legend(
         *axes[0].get_legend_handles_labels(),
-        ncol=3,
+        ncol=2,
         frameon=False,
         loc="lower center",
         fontsize=8.9,
@@ -189,13 +190,11 @@ def cumulative():
     ax.axvspan(24, 27, color="#EAF3F1", lw=0)
     for h in [24, 27]:
         ax.axvline(h, ls=":", lw=0.8, color="#6C8785")
-    rates = {}
     for key, desc, col, ls in [
         ("nominal", "Scheduled visit", orange, "--"),
         ("verified", "Source assessment", teal, "-"),
     ]:
         fit = KaplanMeierFitter().fit(tx[key + "_time"], tx[key + "_event"])
-        rates[key] = 100 * (1 - fit.predict(24))
         t = np.arange(0, 40)
         ax.step(t, 100 * (1 - fit.predict(t)), where="post", lw=1.9, ls=ls, color=col, label=desc)
         for month in [24, 27]:
@@ -214,9 +213,12 @@ def cumulative():
     ax.set_xlabel("Months from baseline", labelpad=6)
     ax.set_ylabel("First treatment record (%)", labelpad=6)
     ax.text(25.5, 9, "24–27", fontsize=8.8, color=teal, ha="center", fontweight="bold")
+    info = read("longitudinal.json")["tx"]["common"]
+    planned = 100 * info["nominal"]["risk24"]
+    dated = 100 * info["verified"]["risk24"]
     ax.annotate(
-        f"{rates['nominal']:.1f}%",
-        (24, rates["nominal"]),
+        f"{planned:.1f}%",
+        (24, planned),
         (18.3, 88.8),
         ha="center",
         va="center",
@@ -225,8 +227,8 @@ def cumulative():
         arrowprops={"arrowstyle": "-", "color": orange, "lw": 0.8},
     )
     ax.annotate(
-        f"{rates['verified']:.1f}%",
-        (24, rates["verified"]),
+        f"{dated:.1f}%",
+        (24, dated),
         (30.1, 51),
         ha="center",
         va="center",

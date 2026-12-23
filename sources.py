@@ -8,6 +8,7 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parent
 RAW = Path(os.environ.get("PPMI_DATA_DIR", ROOT / "data/raw"))
+PANEL = ROOT / "data/derived/workflow/panel.parquet"
 WORK = ROOT / "data/derived/workflow"
 OUT = ROOT / "results/workflow"
 SHEET = "20260810"
@@ -71,7 +72,7 @@ def form(name):
 
 
 def panel():
-    return pd.read_parquet(WORK / "panel.parquet")
+    return pd.read_parquet(PANEL)
 
 
 def extract():
@@ -92,7 +93,7 @@ def extract():
     x = x[x.blm.notna()].copy()
     x["gap"] = x.cm - x.blm
     x.drop(columns="visit_date").sort_values(KEY).reset_index(drop=True).to_parquet(
-        WORK / "panel.parquet", index=False
+        PANEL, index=False
     )
     print(x.groupby("COHORT").PATNO.nunique().to_dict())
 

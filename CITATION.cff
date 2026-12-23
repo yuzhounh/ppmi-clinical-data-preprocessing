@@ -2,8 +2,8 @@ cff-version: 1.2.0
 message: "Please cite this software when using the workflow."
 type: software
 title: "A reusable workflow for preprocessing PPMI clinical data and its impact on prediction and longitudinal analysis"
-version: "1.0.0"
-date-released: "2026-12-15"
+version: "2.1.0"
+date-released: "2026-12-23"
 license: MIT
 repository-code: "https://github.com/yuzhounh/ppmi-clinical-data-preprocessing"
 authors:
